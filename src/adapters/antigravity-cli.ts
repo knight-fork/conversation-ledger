@@ -191,7 +191,7 @@ async function summaries(home: string): Promise<{ id: string; workspaces: string
     child.stdout.on("data", c => { text += c.toString(); });
     child.stderr.on("data", c => { err = (err + c.toString()).slice(-2000); });
     child.once("error", e => { clearTimeout(timer); reject(new Error(`Antigravity capture --all needs the sqlite3 executable: ${e.message}`)); });
-    child.once("close", code => { clearTimeout(timer); code === 0 ? done(text) : reject(new Error(`Antigravity summary query failed (${code}): ${err}`)); });
+    child.once("close", code => { clearTimeout(timer); code === 0 ? done(text) : reject(new Error(`Antigravity summary query failed (${code}): ${err}${code === 14 ? "; macOS's sqlite3 cannot open agy's live WAL database read-only: brew install sqlite, or set CLEDGER_SQLITE_BINARY" : ""}`)); });
   });
   const rows = out.trim() ? JSON.parse(out) as unknown[] : [];
   return rows.filter(object).filter(r => typeof r.conversation_id === "string").map(r => {
