@@ -5,7 +5,7 @@ import { appendFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "no
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { antigravityTranscriptPath, captureAntigravityAll, captureAntigravityTranscript, rootOf, runAntigravityHook, splitUserInput, toolOutput } from "../adapters/antigravity-cli.js";
+import { antigravityTranscriptPath, captureAntigravityAll, captureAntigravityTranscript, rootOf, runAntigravityHook, splitUserInput, toolOutput, transcriptLayout } from "../adapters/antigravity-cli.js";
 import { installAntigravityCli } from "../install.js";
 import { readEvents } from "../store.js";
 import { cleanupRepo, makeCommit, makeTempRepo } from "./helpers.js";
@@ -92,8 +92,10 @@ test("antigravity-cli: unknown statuses are drift, a malformed line is kept, an 
     const result = await captureAntigravityTranscript(f.path, f.repo.root);
     assert.deepEqual(result.unrecognized, { "status/SOMETHING_NEW": 1, "line/(invalid-json)": 1 });
     const events = await readEvents(f.repo);
-    assert.equal(events.filter(e => e.kind === "unrecognized").length, 1);
-    assert.equal(events.find(e => e.kind === "unrecognized")?.raw?.data, "{not json");
+    const raws = events.filter(e => e.kind === "unrecognized").map(e => e.raw?.data);
+    assert.equal(raws.length, 2);
+    assert(raws.includes("{not json"));
+    assert(raws.some(r => (r as any)?.status === "SOMETHING_NEW"), "an unknown status keeps its raw line");
     assert(!events.some(e => c(e).native_step_index === 0), "a step in an unknown status is not recorded");
     assert(events.some(e => c(e).native_step_index === 4));
   } finally { await f.cleanup(); }
@@ -105,11 +107,15 @@ test("antigravity-cli: transcript.jsonl arguments are decoded, transcript_full.j
     const call = (path: string) => ({ step_index: 0, source: "MODEL", type: "PLANNER_RESPONSE", status: "DONE", created_at: at(1), tool_calls: [{ name: "run_command", args: { CommandLine: path } }] });
     await writeFile(f.path, jsonl([call('"./build.sh"')]));
     await captureAntigravityTranscript(f.path, f.repo.root);
-    const plain = join(dirname(f.path), "transcript.jsonl");
-    await writeFile(plain, jsonl([{ ...call('"\\"/w/a.txt\\""'), step_index: 1 }]));
-    await captureAntigravityTranscript(plain, f.repo.root);
+    const lone = antigravityTranscriptPath("22222222-0000-0000-0000-000000000000", f.home).replace("transcript_full.jsonl", "transcript.jsonl");
+    await mkdir(dirname(lone), { recursive: true });
+    await writeFile(lone, jsonl([{ ...call('"\\"/w/a.txt\\""'), step_index: 1 }]));
+    await captureAntigravityTranscript(lone, f.repo.root);
     const inputs = (await readEvents(f.repo)).filter(e => e.kind === "conversation_turn").sort((a, b) => c(a).native_step_index - c(b).native_step_index).map(e => c(e).blocks[0].input);
     assert.deepEqual(inputs, [{ CommandLine: '"./build.sh"' }, { CommandLine: '"/w/a.txt"' }]);
+    // Beside a transcript_full.jsonl, transcript.jsonl is not read: the full file is.
+    await writeFile(join(dirname(f.path), "transcript.jsonl"), jsonl([{ ...call('"\\"./build.sh\\""') }]));
+    assert.equal((await captureAntigravityTranscript(join(dirname(f.path), "transcript.jsonl"), f.repo.root)).appended, 0);
   } finally { await f.cleanup(); }
 });
 
@@ -155,6 +161,34 @@ test("antigravity-cli: --all backfills this checkout only, links nested subagent
   } finally { await f.cleanup(); }
 });
 
+test("antigravity-cli: a transcript given by path gets its id from agy's layout and a subagent's root from the summaries", async () => {
+  const f = await fixture("eeeeeeee-0000-0000-0000-000000000005");
+  try {
+    execFileSync("sqlite3", [join(f.home, "conversation_summaries.db"), `CREATE TABLE conversation_summaries (conversation_id TEXT, workspace_uris TEXT, parent_conversation_id TEXT, nesting_depth INTEGER);
+      INSERT INTO conversation_summaries VALUES ('${f.id}', '[]', 'middle', 2), ('middle', '[]', 'top', 1), ('top', '[]', '', 0);`]);
+    await captureAntigravityTranscript(f.path, f.repo.root);
+    const events = await readEvents(f.repo);
+    assert(events.length > 0);
+    assert(events.every(e => e.stream?.id === `antigravity-cli:${f.id}` && e.stream?.parent === "antigravity-cli:top"));
+    await assert.rejects(captureAntigravityTranscript(join(f.home, "elsewhere.jsonl"), f.repo.root), /expected an agy transcript/);
+  } finally { await f.cleanup(); }
+});
+
+test("antigravity-cli: the tail worker keeps watching a step that stays unfinished after Stop", async () => {
+  const f = await fixture("ffffffff-0000-0000-0000-000000000006");
+  try {
+    const running = [rows[0], { ...rows[4], status: "RUNNING", content: "partial" }];
+    await writeFile(f.path, jsonl(running));
+    await runAntigravityHook(JSON.stringify({ hookEventName: "Stop", conversationId: f.id, rootConversationId: f.id, cwd: f.repo.root, workspacePaths: [f.repo.root], transcriptPath: f.path }));
+    await new Promise(r => setTimeout(r, 2500)); // longer than the 1 s settle window
+    await writeFile(f.path, jsonl([rows[0], rows[4]]));
+    for (let i = 0; i < 40 && !(await readEvents(f.repo)).some(e => c(e).native_step_index === 4); i++) await new Promise(r => setTimeout(r, 250));
+    const step = (await readEvents(f.repo)).filter(e => c(e).native_step_index === 4);
+    assert.equal(step.length, 1);
+    assert.equal(c(step[0]!).blocks[0].text, "done");
+  } finally { await new Promise(r => setTimeout(r, 2500)); await f.cleanup(); }
+});
+
 test("antigravity-cli: install writes a Stop hook under the cledger key, keeps other hooks, and is idempotent", async () => {
   const dir = await mkdtemp(join(tmpdir(), "cledger-agy-hooks-"));
   const file = join(dir, "hooks.json"), previous = process.env["CLEDGER_ANTIGRAVITY_HOOKS_FILE"];
@@ -178,6 +212,9 @@ test("antigravity-cli: install writes a Stop hook under the cledger key, keeps o
 test("antigravity-cli: helpers", () => {
   assert.deepEqual(splitUserInput("plain"), { request: "plain", context: "" });
   assert.deepEqual(splitUserInput("<USER_REQUEST>\nhi\n</USER_REQUEST>\n<X>y</X>"), { request: "hi", context: "<X>y</X>" });
+  assert.deepEqual(splitUserInput("<USER_REQUEST>\nexplain the </USER_REQUEST> tag\n</USER_REQUEST>\n<X>y</X>"), { request: "explain the </USER_REQUEST> tag", context: "<X>y</X>" });
+  assert.deepEqual(transcriptLayout("/h/brain/abc/.system_generated/logs/transcript_full.jsonl"), { conversationId: "abc", home: "/h" });
+  assert.equal(transcriptLayout("/tmp/somewhere/transcript_full.jsonl"), undefined);
   assert.equal(toolOutput("Created At: a\nCompleted At: b\nout\nCreated At: kept"), "out\nCreated At: kept");
   const parents = new Map<string, string | undefined>([["c", "b"], ["b", "a"], ["a", undefined], ["x", "y"], ["y", "x"]]);
   assert.equal(rootOf("c", parents), "a");
