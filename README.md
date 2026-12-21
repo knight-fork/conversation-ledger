@@ -60,8 +60,8 @@ cledger install all    # hook capture into every supported coding CLI
 ```
 
 `cledger install <source>` installs native hooks or plugins for Claude Code,
-Codex, OpenCode, Gemini CLI, Qwen Code, Pi, Mistral Vibe, Copilot, Kimi Code,
-Goose, Droid, Cline, OpenHands, Open Interpreter, and Kilo.
+Codex, OpenCode, Gemini CLI, Antigravity CLI, Qwen Code, Pi, Mistral Vibe, Copilot,
+Kimi Code, Goose, Droid, Cline, OpenHands, Open Interpreter, and Kilo.
 Existing configuration is preserved and changed files are backed up. Config-root
 overrides are honored. Mistral Vibe currently supports its legacy backend;
 Some hooks use a short session-scoped tail worker to capture records written
@@ -253,6 +253,7 @@ do not imply verified IDE, desktop, cloud or Windows support.
 | Claude Code | Stop / SessionEnd hooks | JSONL turns, state, file history and subagent sessions |
 | Codex | Stop / SessionEnd hooks | Rollout JSONL, visible and sealed reasoning, linked child sessions |
 | Gemini CLI | AfterAgent / SessionEnd plus bounded tail | Conversation mutation log, rewinds, notices and sub-sessions |
+| Antigravity CLI | Global Stop hook in `~/.gemini/config/hooks.json` (agy 1.6.1) | `transcript_full.jsonl` steps: user requests, harness context, responses, tool calls paired with results, system notices |
 | Cursor CLI | Native tool/read/lifecycle hooks; optional `cledger run cursor` headless wrapper | Native transcripts, confirmed text-read bodies and stream-JSON results; ambiguous reads remain references |
 | Kiro CLI | V3 hooks; `cledger run kiro` for default V2 | Native V2/V3 sessions, tool calls and results |
 | Qwen Code | Stop / SessionEnd hooks | JSONL messages and native system records |

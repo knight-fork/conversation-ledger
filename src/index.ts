@@ -78,5 +78,6 @@ export { captureOpenHandsTranscript, captureOpenHandsAll } from "./adapters/open
 export { captureKiloExportFile, captureKiloSession, captureKiloAll } from "./adapters/kilo.js";
 
 export { runCrush, captureCrushDatabase, captureCrushAll } from "./adapters/crush.js";
+export { runAntigravityHook, captureAntigravityTranscript, captureAntigravityAll, antigravityDrafts, antigravityHome, antigravityTranscriptPath } from "./adapters/antigravity-cli.js";
 
 export { captureOpenInterpreterTranscript, captureOpenInterpreterAll } from "./adapters/open-interpreter.js";

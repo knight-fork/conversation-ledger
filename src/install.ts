@@ -618,12 +618,45 @@ export async function installKiro(): Promise<string> {
   return `kiro: V3 Stop + SessionEnd hooks added to ${path}; use cledger run kiro -- <args> for V2/default sessions`;
 }
 
+/** Path of Antigravity CLI's global hooks file. agy loads ~/.gemini/config/hooks.json
+ * and ignores hooks placed in ~/.gemini/antigravity-cli/settings.json. */
+export function antigravityHooksPath(): string {
+  return process.env["CLEDGER_ANTIGRAVITY_HOOKS_FILE"] || join(homedir(), ".gemini", "config", "hooks.json");
+}
+
+/**
+ * Antigravity CLI's hooks.json maps a hook name to its events, each a list of
+ * command handlers: { "<name>": { "Stop": [{ type, command, timeout }] } }.
+ * agy has no session-end event; `Stop` fires each time the agent loop ends.
+ * Only the "cledger" entry is touched; other hooks in the file are kept.
+ */
+export async function installAntigravityCli(): Promise<string> {
+  const path = antigravityHooksPath();
+  let config: Record<string, unknown> = {};
+  if (existsSync(path)) {
+    const parsed: unknown = JSON.parse(await readFile(path, "utf8"));
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error(`${path} is not a JSON object`);
+    config = parsed as Record<string, unknown>;
+  }
+  // agy documents hook timeouts in seconds (default 30), unlike Gemini CLI's
+  // milliseconds; a real agy 1.6.1 Stop hook with 120 ran its full capture.
+  const expected = { Stop: [{ type: "command", command: await hookCommand("antigravity-cli"), timeout: HOOK_TIMEOUT_SECONDS }] };
+  const current = config["cledger"];
+  if (JSON.stringify(current) === JSON.stringify(expected)) return `antigravity-cli: already installed (${path})`;
+  config["cledger"] = expected;
+  await backup(path);
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(path, JSON.stringify(config, null, 2) + "\n");
+  return `antigravity-cli: Stop hook ${current === undefined ? "added to" : "updated in"} ${path}`;
+}
+
 /** Every adapter `cledger install` knows how to wire up, in listing order. */
 export const INSTALLABLE_ADAPTERS: Record<string, () => Promise<string>> = {
   "claude-code": installClaudeCode,
   codex: installCodex,
   opencode: installOpencode,
   "gemini-cli": installGeminiCli,
+  "antigravity-cli": installAntigravityCli,
   "qwen-code": installQwenCode,
   pi: installPi,
   "mistral-vibe": installMistralVibe,

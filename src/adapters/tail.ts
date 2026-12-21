@@ -5,8 +5,10 @@ import { readFile, lstat, mkdir, open, rm, writeFile, chmod } from "node:fs/prom
 import { join, resolve } from "node:path";
 import { findRepo } from "annals";
 
-/** One bounded worker per native session; never a home-wide watcher. */
-export async function scheduleTailCapture(directory: string, cwd: string, source: string, modulePath: string): Promise<void> {
+/** One bounded worker per native session; never a home-wide watcher.
+ * `extraArgs` are appended after the status path for adapters whose worker
+ * needs more than the session path and cwd. */
+export async function scheduleTailCapture(directory: string, cwd: string, source: string, modulePath: string, extraArgs: string[] = []): Promise<void> {
   const repo = await findRepo(cwd); if (!repo) return;
   const base = join(repo.commonDir, `cledger-${source}-tail`);
   await mkdir(base, { recursive: true, mode: 0o700 });
@@ -32,7 +34,7 @@ export async function scheduleTailCapture(directory: string, cwd: string, source
   const errorFile = await open(log, "w", 0o600);
   await errorFile.chmod(0o600);
   try {
-    const worker = spawn(process.execPath, [modulePath, "--cledger-tail", directory, cwd, lock, status], {
+    const worker = spawn(process.execPath, [modulePath, "--cledger-tail", directory, cwd, lock, status, ...extraArgs], {
       cwd, detached: true, stdio: ["ignore", "ignore", errorFile.fd], env: process.env,
     });
     await new Promise<void>((resolveSpawn, reject) => { worker.once("spawn", resolveSpawn); worker.once("error", reject); });
