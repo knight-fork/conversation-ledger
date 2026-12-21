@@ -43,7 +43,7 @@ subagents), `cwd`, `workspacePaths`, `transcriptPath` (absolute, pointing at
 affect the agent. `cledger install antigravity-cli` adds a `cledger` entry
 and leaves other hooks in the file alone.
 
-## Where things live
+## Where things live (reference: SQLite store, not read by the adapter)
 
 All paths are under `~/.gemini/antigravity-cli/`.
 
@@ -124,24 +124,35 @@ subagents and background tasks have been stopped due to server restart."
 `114.4.3` is the sender (`system`). This is not something the user said, so
 capture it as a system or state event, not as a turn.
 
-## Mapping to cledger events (proposal)
+## What the adapter records
 
-| agy step | cledger |
+The adapter maps transcript steps, not the SQLite payloads above:
+
+| Transcript step | cledger |
 |---|---|
-| 14 `19.2` | user turn |
-| 15 `20.1` | assistant turn |
-| 15 `20.7` | tool use (id, name, JSON input) |
-| 132 `140.2.1` | tool result for the call id in `5.4.1` |
-| 101 | state / system notice, hidden by default |
-| 15 `20.14` | opaque reasoning, hidden by default like other providers' encrypted reasoning |
+| `USER_INPUT` from `USER_EXPLICIT` | human `conversation_turn` (the `<USER_REQUEST>` text) plus a `harness_context` injection for the rest |
+| `USER_INPUT` from any other source | `implicit_user_input` injection |
+| `PLANNER_RESPONSE` | agent `conversation_turn`: text, `tool_use` blocks, model, token usage |
+| `GENERIC` | `tool_result` turn for the next unanswered call of the preceding response; `is_error` from `exit_code` |
+| `SYSTEM_MESSAGE` | `system_message` injection |
+| anything else, or a non-JSON line | `unrecognized`, raw kept |
 
-Session id: the conversation id. Workspace: `workspace_uris` from
-`conversation_summaries.db`, which decides the git repository and commit to
-anchor to. Subagent conversations (`nesting_depth > 0`) should be skipped,
-or linked to their parent, rather than captured as top-level conversations.
+Only finished steps are recorded (`DONE` in agy 1.6.1). Unfinished steps
+still advance tool-call pairing, so a result is always paired by position, and
+a bounded tail worker started by the hook records steps that finish after
+Stop. `cledger capture antigravity-cli --all` picks up anything still left.
+
+Session id: the conversation id. The repository is chosen from the hook's
+`workspacePaths` (then `cwd`); `--all` uses `workspace_uris`. A subagent's
+`stream.parent` is always the root of its tree (`rootConversationId` in the
+hook, the top of the `parent_conversation_id` chain in `--all`), because the
+parent is part of an event's identity.
+
+Opaque reasoning (`step_payload` field `20.14` in SQLite) is not in the
+transcript and is not captured.
 
 ## Fixtures
 
 The probe database contains local paths, account-level session ids and the
-full agent configuration in `19.12`. Do not commit it. Tests should build
-their fixture by encoding only the fields listed above.
+full agent configuration in `19.12`. Do not commit it. Tests build their
+transcripts from synthetic lines with the shapes listed above.

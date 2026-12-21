@@ -638,6 +638,8 @@ export async function installAntigravityCli(): Promise<string> {
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error(`${path} is not a JSON object`);
     config = parsed as Record<string, unknown>;
   }
+  // agy documents hook timeouts in seconds (default 30), unlike Gemini CLI's
+  // milliseconds; a real agy 1.6.1 Stop hook with 120 ran its full capture.
   const expected = { Stop: [{ type: "command", command: await hookCommand("antigravity-cli"), timeout: HOOK_TIMEOUT_SECONDS }] };
   const current = config["cledger"];
   if (JSON.stringify(current) === JSON.stringify(expected)) return `antigravity-cli: already installed (${path})`;
