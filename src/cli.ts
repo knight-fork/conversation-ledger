@@ -57,6 +57,7 @@ import { runOpenInterpreterHook, captureOpenInterpreterTranscript, captureOpenIn
 import { runOpenHandsHook, captureOpenHandsTranscript, captureOpenHandsAll } from "./adapters/openhands.js";
 import { runKiloHook, captureKiloExportFile, captureKiloSession, captureKiloAll } from "./adapters/kilo.js";
 import { runCrush, runCrushHook, captureCrushDatabase, captureCrushAll } from "./adapters/crush.js";
+import { runAntigravityHook, captureAntigravityTranscript, captureAntigravityAll } from "./adapters/antigravity-cli.js";
 import { runContinue, runContinueHook, captureContinueTranscript, captureContinueAll } from "./adapters/continue.js";
 import { renormalize } from "./renormalize.js";
 import { installAdapters, INSTALLABLE_ADAPTERS } from "./install.js";
@@ -134,7 +135,7 @@ Usage:
   cledger hook SOURCE                internal native hook entrypoint
                                            capture entrypoint invoked by CLI hooks (stdin: hook payload)
   cledger capture codex --transcript PATH  manual/backfill ingestion
-  cledger capture <claude-code|gemini-cli|qwen-code|pi|copilot|kimi|kiro|droid|cline|continue|aider|openhands|open-interpreter> [--transcript PATH | --all]
+  cledger capture <claude-code|gemini-cli|antigravity-cli|qwen-code|pi|copilot|kimi|kiro|droid|cline|continue|aider|openhands|open-interpreter> [--transcript PATH | --all]
   cledger capture crush [--database PATH | --all]
   cledger capture mistral-vibe [--transcript PATH | --all [--session-root DIR]]
                                            adapters scope session discovery by project; --all backfills
@@ -1009,7 +1010,7 @@ async function main(): Promise<void> {
       const hooks: Record<string, (input: string) => Promise<void>> = {
         "claude-code": runClaudeCodeHook, codex: runCodexHook, opencode: runOpencodeHook,
         "gemini-cli": runGeminiHook, "qwen-code": runQwenHook, pi: runPiHook,
-        "mistral-vibe": runMistralVibeHook, copilot: runCopilotHook, cursor: runCursorHook, kimi: runKimiHook, kiro: runKiroHook, goose: runGooseHook, droid: runDroidHook, cline: runClineHook, continue: runContinueHook, openhands: runOpenHandsHook, kilo: runKiloHook, crush: runCrushHook, "open-interpreter": runOpenInterpreterHook,
+        "mistral-vibe": runMistralVibeHook, copilot: runCopilotHook, cursor: runCursorHook, kimi: runKimiHook, kiro: runKiroHook, goose: runGooseHook, droid: runDroidHook, cline: runClineHook, continue: runContinueHook, openhands: runOpenHandsHook, kilo: runKiloHook, crush: runCrushHook, "open-interpreter": runOpenInterpreterHook, "antigravity-cli": runAntigravityHook,
       };
       const hook = hooks[positional[0] ?? ""];
       if (hook) return hook(await readStdin());
@@ -1033,6 +1034,7 @@ async function main(): Promise<void> {
         "claude-code": { one: captureClaudeTranscript, all: captureClaudeAll },
         codex: { one: captureCodexTranscript },
         "gemini-cli": { one: captureGeminiTranscript, all: captureGeminiAll },
+        "antigravity-cli": { one: captureAntigravityTranscript, all: captureAntigravityAll },
         "qwen-code": { one: captureQwenTranscript, all: captureQwenAll },
         pi: { one: capturePiTranscript, all: capturePiAll },
         aider: { one: captureAiderTranscript, all: captureAiderAll },
@@ -1079,7 +1081,7 @@ async function main(): Promise<void> {
       }
       process.stderr.write(
         "usage: cledger capture codex --transcript PATH\n" +
-          "       cledger capture <claude-code|gemini-cli|qwen-code|pi|copilot|kimi|droid|cline|continue|aider|openhands|open-interpreter> (--transcript PATH | --all)\n" +
+          "       cledger capture <claude-code|gemini-cli|antigravity-cli|qwen-code|pi|copilot|kimi|droid|cline|continue|aider|openhands|open-interpreter> (--transcript PATH | --all)\n" +
           "       cledger capture crush (--database PATH | --all)\n" +
           "       cledger capture mistral-vibe (--transcript PATH | --all [--session-root DIR])\n" +
           "       cledger capture <opencode|goose|kilo> (--session ID | --all | --transcript EXPORT.json)\n",

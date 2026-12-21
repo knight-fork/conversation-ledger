@@ -1,10 +1,47 @@
 # Antigravity CLI (`agy`) native storage
 
-Notes for writing the `antigravity-cli` capture adapter. Observed on
+Notes behind the `antigravity-cli` capture adapter (`src/adapters/antigravity-cli.ts`).
+The adapter reads the JSONL transcript described first; the SQLite store below
+was mapped first and is kept as reference. Observed on
 **agy 1.6.1** (macOS, Homebrew cask `antigravity-cli`) on 2026-12-21, from a
 synthetic two-turn conversation with known marker strings. The format is
 undocumented. Treat every field number below as version-specific and re-check
 it when the pinned agy version changes.
+
+## Transcript JSONL (what the adapter reads)
+
+agy writes `brain/<conversation-id>/.system_generated/logs/transcript_full.jsonl`
+(and `transcript.jsonl`, whose tool arguments are JSON-encoded strings). One
+object per step:
+
+| Field | Notes |
+|---|---|
+| `step_index` | position in the conversation |
+| `source` | `USER_EXPLICIT`, `MODEL`, `SYSTEM` |
+| `type` | `USER_INPUT`, `PLANNER_RESPONSE`, `GENERIC` (a tool's result), `SYSTEM_MESSAGE` |
+| `status` | `DONE` when finished; running steps are captured later |
+| `created_at` | ISO time, second precision |
+| `content` | `USER_INPUT`: `<USER_REQUEST>…</USER_REQUEST>` followed by harness sections such as `<ADDITIONAL_METADATA>`. `GENERIC`: `Created At:` / `Completed At:` lines, then the output. |
+| `tool_calls` | on `PLANNER_RESPONSE`: `[{name, args}]`, with no call id |
+| `model`, `input_tokens`, `cache_read_tokens`, `output_tokens` | on `PLANNER_RESPONSE` |
+| `exit_code` | on `GENERIC` steps from `run_command` |
+
+`GENERIC` steps answer the preceding response's `tool_calls` in order, so the
+adapter pairs them by position and gives each call the id
+`<conversation-id>:<step_index>:<n>`.
+
+## Stop hook
+
+agy loads `~/.gemini/config/hooks.json` (and `.agents/hooks.json` in a
+workspace), shaped `{ "<hook name>": { "Stop": [{ "type": "command",
+"command": "…", "timeout": 120 }] } }`. There is no session-end event. Stop's
+stdin, as observed: `conversationId`, `rootConversationId` (differs for
+subagents), `cwd`, `workspacePaths`, `transcriptPath` (absolute, pointing at
+`transcript_full.jsonl`), `modelName`, `lastUserInput`, `hookEventName`,
+`terminationReason`, `fullyIdle`, `continuationActive`, `executionNum`,
+`error`, `artifactDirectoryPath`. A hook that exits 0 with no output does not
+affect the agent. `cledger install antigravity-cli` adds a `cledger` entry
+and leaves other hooks in the file alone.
 
 ## Where things live
 
