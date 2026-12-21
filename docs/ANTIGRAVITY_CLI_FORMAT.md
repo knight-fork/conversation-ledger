@@ -1,0 +1,110 @@
+# Antigravity CLI (`agy`) native storage
+
+Notes for writing the `antigravity-cli` capture adapter. Observed on
+**agy 1.6.1** (macOS, Homebrew cask `antigravity-cli`) on 2026-12-21, from a
+synthetic two-turn conversation with known marker strings. The format is
+undocumented. Treat every field number below as version-specific and re-check
+it when the pinned agy version changes.
+
+## Where things live
+
+All paths are under `~/.gemini/antigravity-cli/`.
+
+| Path | Contents |
+|---|---|
+| `conversations/<conversation-id>.db` | One SQLite database per conversation (WAL mode, `user_version` 1). The conversation id is a UUID, the same one `agy --conversation <id>` resumes. |
+| `conversation_summaries.db` | Index across conversations. The `conversation_summaries` table has `conversation_id`, `title`, `step_count`, `last_modified_time`, `workspace_uris` (JSON array of `file://` URIs), `status`, `parent_conversation_id` and `nesting_depth` (subagents are > 0), and `last_user_input_time`. |
+| `history.jsonl` | Prompt history, one JSON object per line: `display`, `timestamp`, `workspace`, `type`. |
+| `brain/<conversation-id>/` | Agent scratch files, for example command output. |
+
+Resuming a conversation (`agy --conversation <id>`) appends to the same
+`.db` file. It does not create a new one.
+
+## Per-conversation database
+
+Tables: `steps`, `trajectory_meta`, `trajectory_metadata_blob`,
+`gen_metadata`, `executor_metadata`, `parent_references`,
+`battle_mode_infos`.
+
+- `trajectory_meta` has one row with `trajectory_id`, `cascade_id` (the
+  conversation id), `trajectory_type` and `source`.
+- `trajectory_metadata_blob.data` (protobuf) contains the workspace as a
+  `file://` URI. `conversation_summaries.workspace_uris` has the same
+  information and is easier to read.
+- `steps` has one row per step, ordered by `idx`. The columns are `idx`,
+  `step_type`, `status`, `has_subtrajectory`, `metadata`, `error_details`,
+  `permissions`, `task_details`, `render_info`, `step_payload` and
+  `step_format`. Everything needed for capture is in `step_payload`, a
+  protobuf message stored uncompressed and unencrypted.
+
+## `step_payload` fields
+
+Common to every step:
+
+| Field | Meaning |
+|---|---|
+| `1` | step type (same value as the `step_type` column) |
+| `4` | status (`3` = done) |
+| `5.1` | step creation time, `{1: seconds, 2: nanos}` |
+| `5.12` | id shared by the steps of one turn |
+| `5.20.1` | trajectory id |
+| `5.20.2` | position within the trajectory |
+| `5.20.4` | conversation id |
+
+### Type 14: user input
+
+| Field | Meaning |
+|---|---|
+| `19.2` | the user's message text |
+| `19.3.1` | the same text again, as an input item |
+| `19.12` | run configuration: tools, skills and agent settings. It is large and not part of the visible conversation. |
+
+### Type 15: model response
+
+| Field | Meaning |
+|---|---|
+| `20.1` | visible response text (absent when the step only calls tools) |
+| `20.8` | the same text again |
+| `20.7` | a tool call, repeated per call: `1` call id, `2` tool name (`read_file`, `run_command`, …), `3` arguments as a JSON string |
+| `20.14.2.1` | opaque bytes, probably signed or encrypted reasoning. They are not human-readable. |
+| `5.9` | generation details: `2` input tokens, `3` output tokens, `7` response id |
+
+### Type 132: tool execution
+
+| Field | Meaning |
+|---|---|
+| `5.4` | the tool call being executed, with the same `1`/`2`/`3` layout as `20.7` |
+| `140.1` | arguments as repeated `{1: name, 2: value}` |
+| `140.2.1` | the result text the model saw. For `run_command` it reads "...and output:\n<stdout>", with `\r\n` line endings. |
+| `140.2.3.10.3` | for `run_command`: `1` command line, `2` cwd, `3` exit code, `4` raw output |
+| `140.2.6.1` | type URL of the structured result, for example `type.googleapis.com/exa.cortex.core.tools.ReadFile` or `...RunCommand` |
+| `5.34.4` | how the call was approved, for example `auto_approve` |
+
+### Type 101: system message
+
+`114.1` holds a rendered system notice, for example "[Notice] All your
+subagents and background tasks have been stopped due to server restart."
+`114.4.3` is the sender (`system`). This is not something the user said, so
+capture it as a system or state event, not as a turn.
+
+## Mapping to cledger events (proposal)
+
+| agy step | cledger |
+|---|---|
+| 14 `19.2` | user turn |
+| 15 `20.1` | assistant turn |
+| 15 `20.7` | tool use (id, name, JSON input) |
+| 132 `140.2.1` | tool result for the call id in `5.4.1` |
+| 101 | state / system notice, hidden by default |
+| 15 `20.14` | opaque reasoning, hidden by default like other providers' encrypted reasoning |
+
+Session id: the conversation id. Workspace: `workspace_uris` from
+`conversation_summaries.db`, which decides the git repository and commit to
+anchor to. Subagent conversations (`nesting_depth > 0`) should be skipped,
+or linked to their parent, rather than captured as top-level conversations.
+
+## Fixtures
+
+The probe database contains local paths, account-level session ids and the
+full agent configuration in `19.12`. Do not commit it. Tests should build
+their fixture by encoding only the fields listed above.
