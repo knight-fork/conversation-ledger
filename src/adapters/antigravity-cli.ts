@@ -57,9 +57,12 @@ function timestamp(v: unknown): string {
 /** `<USER_REQUEST>` is what the person typed; the rest is harness context
  * (local time, setting changes) that agy adds around it. */
 export function splitUserInput(content: string): { request: string; context: string } {
-  const match = /<USER_REQUEST>\r?\n?([\s\S]*?)\r?\n?<\/USER_REQUEST>/.exec(content);
-  if (!match) return { request: content, context: "" };
-  return { request: match[1]!, context: content.replace(match[0], "").trim() };
+  const open = "<USER_REQUEST>", close = "</USER_REQUEST>";
+  // The last closing tag: the person's own text may mention the tag itself.
+  const start = content.indexOf(open), end = content.lastIndexOf(close);
+  if (start < 0 || end < start + open.length) return { request: content, context: "" };
+  const request = content.slice(start + open.length, end).replace(/^\r?\n/, "").replace(/\r?\n$/, "");
+  return { request, context: (content.slice(0, start) + content.slice(end + close.length)).trim() };
 }
 
 /** Tool steps start with "Created At:" / "Completed At:" lines before the output. */
@@ -126,7 +129,8 @@ export function antigravityDrafts(entries: TranscriptEntry[], options: DraftOpti
     const record = status === undefined || FINISHED.has(status);
     if (!record) {
       unfinished = true;
-      if (!UNFINISHED.has(status!)) countUnrecognized(unrecognized, `status/${status}`);
+      // An unknown status is kept raw, so a later version can renormalize it.
+      if (!UNFINISHED.has(status!)) unknown(`status/${status}`);
     }
     const content = typeof line.content === "string" ? line.content : undefined;
     const native = { native_step_index: index, native_type: line.type, native_source: line.source, native_status: status };
@@ -175,9 +179,26 @@ export function antigravityDrafts(entries: TranscriptEntry[], options: DraftOpti
   return { drafts, unfinished };
 }
 
-/** The conversation id is the brain directory name: brain/<id>/.system_generated/logs/<file>. */
-function conversationIdFromPath(path: string): string {
-  return basename(dirname(dirname(dirname(path))));
+const LAYOUT = /[\\/]brain[\\/]([^\\/]+)[\\/]\.system_generated[\\/]logs[\\/]transcript(?:_full)?\.jsonl$/;
+
+/** <agy home>/brain/<conversation-id>/.system_generated/logs/transcript(_full).jsonl */
+export function transcriptLayout(path: string): { conversationId: string; home: string } | undefined {
+  const full = resolve(path), match = LAYOUT.exec(full);
+  return match ? { conversationId: match[1]!, home: resolve(full, "..", "..", "..", "..", "..") } : undefined;
+}
+
+/** transcript.jsonl and transcript_full.jsonl describe the same steps with
+ * differently encoded arguments; reading one file keeps captures comparable. */
+async function preferFullTranscript(path: string): Promise<string> {
+  if (basename(path) !== "transcript.jsonl") return path;
+  const full = join(dirname(path), "transcript_full.jsonl");
+  return (await stat(full).then(() => true, () => false)) ? full : path;
+}
+
+async function rootFromSummaries(id: string, home: string): Promise<string | undefined> {
+  const all = await summaries(home);
+  if (!all.some(s => s.id === id)) return undefined;
+  return rootOf(id, new Map(all.map(s => [s.id, s.parent])));
 }
 
 export interface AntigravityCapture extends CaptureResult {
@@ -191,13 +212,23 @@ export interface AntigravityCapture extends CaptureResult {
 export async function captureAntigravityTranscript(path: string, cwd: string, conv?: { conversationId?: string; rootConversationId?: string }): Promise<AntigravityCapture> {
   const repo = await findRepo(cwd);
   if (!repo) throw new Error("not inside a git repository");
+  path = await preferFullTranscript(path);
+  let conversationId = conv?.conversationId, rootId = conv?.rootConversationId;
+  if (!conversationId) {
+    // A path given by hand (`cledger capture antigravity-cli --transcript`):
+    // the id comes from agy's layout, and a subagent's root from the summary
+    // index, so these events match the ones the hook records.
+    const layout = transcriptLayout(path);
+    if (!layout) throw new Error(`expected an agy transcript at <agy home>/brain/<conversation-id>/.system_generated/logs/transcript_full.jsonl, got ${path}`);
+    conversationId = layout.conversationId;
+    rootId ??= await rootFromSummaries(conversationId, layout.home).catch(() => undefined);
+  }
   let text: string;
   try { text = await readFile(path, "utf8"); } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return { ...empty(), unfinished: false };
     throw error;
   }
-  const conversationId = conv?.conversationId || conversationIdFromPath(path);
-  const root = conv?.rootConversationId && conv.rootConversationId !== conversationId ? conv.rootConversationId : undefined;
+  const root = rootId && rootId !== conversationId ? rootId : undefined;
   const result = empty();
   const { drafts, unfinished } = antigravityDrafts(parseAntigravityTranscript(text), { conversationId, stringEncodedArgs: basename(path) === "transcript.jsonl" }, {
     source: SOURCE, sessionId: conversationId, conversationId: `${SOURCE}:${conversationId}`, version: packageVersion(), rawFormat: FORMAT,
@@ -288,8 +319,8 @@ export async function runAntigravityHook(input: string): Promise<void> {
     if (!conversationId) return;
     const cwd = await hookRepoDirectory(p);
     if (!cwd) return; // outside git: by design, nothing is recorded
-    const path = typeof p.transcriptPath === "string" && p.transcriptPath
-      ? p.transcriptPath.replace(/^~(?=\/)/, homedir()) : antigravityTranscriptPath(conversationId);
+    const path = await preferFullTranscript(typeof p.transcriptPath === "string" && p.transcriptPath
+      ? p.transcriptPath.replace(/^~(?=\/)/, homedir()) : antigravityTranscriptPath(conversationId));
     const root = typeof p.rootConversationId === "string" && p.rootConversationId ? p.rootConversationId : conversationId;
     await captureAntigravityTranscript(path, cwd, { conversationId, rootConversationId: root });
     // Steps can land after Stop returns (a final response, a background
@@ -303,8 +334,20 @@ export async function runAntigravityHook(input: string): Promise<void> {
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url) && process.argv[2] === "--cledger-tail") {
   const [path, cwd, lock, status, conversationId, root] = process.argv.slice(3);
   if (!path || !cwd || !lock || !status || !conversationId || !root) throw new Error("Missing Antigravity tail worker arguments");
+  // runTailCapture stops once the fingerprint is unchanged for 1 s. While a
+  // step is unfinished the fingerprint also ticks every 500 ms, so the worker
+  // stays alive until the step completes, for up to a minute; a step still
+  // running after that is left for the next Stop or --all. Captures run only
+  // when the file itself changed.
+  let unfinished = true, captured = "";
+  const fileState = async () => { const info = await stat(path).catch(() => undefined); return info ? `${info.size}:${info.mtimeMs}` : "missing"; };
   await runTailCapture(lock, status, SOURCE, async () => {
-    const info = await stat(path).catch(() => undefined);
-    return info ? `${info.size}:${info.mtimeMs}` : "missing";
-  }, () => captureAntigravityTranscript(path, cwd, { conversationId, rootConversationId: root }));
+    const file = await fileState();
+    return unfinished ? `${file}:${Math.floor(Date.now() / 500)}` : file;
+  }, async () => {
+    const file = await fileState();
+    if (file === captured) return;
+    captured = file;
+    unfinished = (await captureAntigravityTranscript(path, cwd, { conversationId, rootConversationId: root })).unfinished;
+  }, { softMs: 60_000, hardMs: 65_000 });
 }
