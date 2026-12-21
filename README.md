@@ -3,6 +3,12 @@
 Durable, attributable records of visible coding-agent conversations, stored in
 your repository as git notes.
 
+> This is an independent continuation of
+> [evintunador/conversation-ledger](https://github.com/evintunador/conversation-ledger)
+> by Evin Tunador, used under the MIT License. Thanks to the original project for
+> the foundation this builds on. The full original history is kept, and links to
+> upstream pull requests, issues and CI runs in `docs/` point at that repository.
+
 `cledger` (also installed as `conversation-ledger`) is a small standalone
 utility in the unix tradition: it appends immutable JSONL evidence events to
 `refs/notes/conversation-ledger`, anchored to the commit you were on when the
@@ -44,7 +50,7 @@ dependency points to `../annals`. Install annals first to build its exports.
 
 ```sh
 git clone https://github.com/evintunador/annals
-git clone https://github.com/evintunador/conversation-ledger
+git clone https://github.com/knight-fork/conversation-ledger
 cd annals
 npm install
 cd ../conversation-ledger

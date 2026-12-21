@@ -4,10 +4,13 @@
   "description": "Durable, attributable records of visible coding-agent conversations, stored as git notes.",
   "type": "module",
   "license": "MIT",
-  "author": "evintunador",
+  "author": "knight-fork",
+  "contributors": [
+    "Evin Tunador (original conversation-ledger author, https://github.com/evintunador/conversation-ledger)"
+  ],
   "repository": {
     "type": "git",
-    "url": "https://github.com/evintunador/conversation-ledger"
+    "url": "https://github.com/knight-fork/conversation-ledger"
   },
   "engines": {
     "node": ">=20"

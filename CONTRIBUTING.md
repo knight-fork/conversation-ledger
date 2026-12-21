@@ -27,7 +27,7 @@ Use sibling checkouts because the local Annals dependency is `file:../annals`:
 
 ```sh
 git clone https://github.com/evintunador/annals
-git clone https://github.com/evintunador/conversation-ledger
+git clone https://github.com/knight-fork/conversation-ledger
 cd annals
 npm ci
 cd ../conversation-ledger
